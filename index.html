@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta id="analyticsConfig" data-script="" data-website-id="">
 <title>TANK TROUBLE 2 — AI Model Arena</title>
 <style>
   :root {
@@ -1446,6 +1447,41 @@
 
   const WALL_CONTACT = BULLET_RADIUS + WALL_THICKNESS * 0.5;
 
+  // Swept contact against the wall bounds expanded by the bullet radius.
+  function firstWallContact(cx, cy, dx, dy, distance) {
+    let bestT = distance;
+    let hit = null;
+    const invX = Math.abs(dx) < 1e-10 ? 0 : 1/dx;
+    const invY = Math.abs(dy) < 1e-10 ? 0 : 1/dy;
+    for (const w of maze.walls) {
+      const left = w.x1 - WALL_CONTACT - cx, right = w.x2 + WALL_CONTACT - cx;
+      const top = w.y1 - WALL_CONTACT - cy, bottom = w.y2 + WALL_CONTACT - cy;
+      if (!invX && (left > 0 || right < 0)) continue;
+      if (!invY && (top > 0 || bottom < 0)) continue;
+      if (left < 0 && right > 0 && top < 0 && bottom > 0) {
+        const nearX = -left < right ? left : right;
+        const nearY = -top < bottom ? top : bottom;
+        const axis = Math.abs(nearX) < Math.abs(nearY) ? 'x' : 'y';
+        if (axis === 'x' ? nearX * dx > 0 : nearY * dy > 0) continue;
+        if (!hit || bestT > 0) {
+          bestT = 0;
+          hit = { distance: 0, axis };
+        }
+        continue;
+      }
+      const enterX = invX ? (dx > 0 ? left : right)*invX : -Infinity;
+      const enterY = invY ? (dy > 0 ? top : bottom)*invY : -Infinity;
+      const enter = Math.max(0,enterX,enterY);
+      if (enter > bestT || (hit && enter === bestT)) continue;
+      if (invX && enter > (dx > 0 ? right : left)*invX) continue;
+      if (invY && enter > (dy > 0 ? bottom : top)*invY) continue;
+      bestT = enter;
+      const axis = enterX === enterY ? (w.horz ? 'y' : 'x') : enterX > enterY ? 'x' : 'y';
+      hit = { distance: enter, axis };
+    }
+    return hit;
+  }
+
   // ===== RAYCAST WITH BOUNCES (for Built-in Baseline AI) =====
   function traceRay(x, y, angle, maxBounces = 2, maxDist = 520, ignoreTankId = null) {
     let cx = x, cy = y;
@@ -1457,26 +1493,10 @@
 
     while (remaining > 1 && bounces <= maxBounces) {
       let bestT = remaining;
-      let hitWall = null;
       let hitTank = null;
 
-      // Test the whole expanded wall box, including entry through an end cap.
-      const invX = Math.abs(dx) < 1e-10 ? 0 : 1/dx;
-      const invY = Math.abs(dy) < 1e-10 ? 0 : 1/dy;
-      for (const w of maze.walls) {
-        const left = w.x1 - WALL_CONTACT - cx, right = w.x2 + WALL_CONTACT - cx;
-        const top = w.y1 - WALL_CONTACT - cy, bottom = w.y2 + WALL_CONTACT - cy;
-        if (!invX && (left > 0 || right < 0)) continue;
-        if (!invY && (top > 0 || bottom < 0)) continue;
-        const enterX = invX ? (dx > 0 ? left : right)*invX : -Infinity;
-        const enterY = invY ? (dy > 0 ? top : bottom)*invY : -Infinity;
-        const enter = Math.max(0,enterX,enterY);
-        if (enter >= bestT) continue;
-        if (invX && enter > (dx > 0 ? right : left)*invX) continue;
-        if (invY && enter > (dy > 0 ? bottom : top)*invY) continue;
-        bestT = enter;
-        hitWall = w;
-      }
+      const wallHit = firstWallContact(cx, cy, dx, dy, remaining);
+      if (wallHit) bestT = wallHit.distance;
 
       for (const tk of tanks) {
         if (!tk.alive) continue;
@@ -1490,7 +1510,6 @@
           if (0.5 < bestT) {
             bestT = 0.5;
             hitTank = tk;
-            hitWall = null;
           }
           continue;
         }
@@ -1500,27 +1519,22 @@
           if (t > 0.5 && t < bestT) {
             bestT = t;
             hitTank = tk;
-            hitWall = null;
           }
         }
       }
 
-      if (bounces === 0 && hitWall) firstWallDist = bestT;
+      if (bounces === 0 && wallHit && !hitTank) firstWallDist = bestT;
       cx += dx * bestT;
       cy += dy * bestT;
       pts.push({ x: cx, y: cy });
       remaining -= bestT;
 
       if (hitTank) return { hitTank, bounces, firstWallDist, pts };
-      if (!hitWall) break;
-
-      if (hitWall.horz) {
-        cy = hitWall.y1 + (cy < hitWall.y1 ? -1 : 1)*(WALL_CONTACT + 0.5);
-        dy = -dy;
-      } else {
-        cx = hitWall.x1 + (cx < hitWall.x1 ? -1 : 1)*(WALL_CONTACT + 0.5);
-        dx = -dx;
-      }
+      if (!wallHit) break;
+      cx -= dx * Math.min(0.01, bestT);
+      cy -= dy * Math.min(0.01, bestT);
+      if (wallHit.axis === 'x') dx = -dx;
+      else dy = -dy;
       bounces++;
     }
     return { hitTank: null, bounces, firstWallDist, pts };
@@ -1589,9 +1603,7 @@
       for (let i = 1; i <= PLAN_STEPS; i++) {
         if (b.age + i * PLAN_DT >= b.maxLife) break;
         for (let sub = 0; sub < 3; sub++) {
-          p.x += p.vx * PLAN_DT / 3;
-          p.y += p.vy * PLAN_DT / 3;
-          if (bounceAtWalls(p) && --p.bouncesLeft < 0) break;
+          if (advanceBullet(p, PLAN_DT / 3) && --p.bouncesLeft < 0) break;
         }
         if (p.bouncesLeft < 0) break;
         path.push({ x: p.x, y: p.y });
@@ -1723,6 +1735,7 @@
     if (finished) return;
     controllers.forEach((_,id)=>releaseController(id));
     finished = paused = true;
+    trackGame('match_complete', { scheduled_rounds: totalGames, completed_rounds: completed });
     pauseButton.textContent = '查看总排名';
     nextButton.disabled = true;
     const rows = models.map(m => {
@@ -1918,8 +1931,13 @@
     if (activeCount >= limit) return;
 
     const firedWeapon = tank.weapon;
-    const muzzleX = tank.x + Math.cos(tank.angle) * (TANK_RADIUS + 2);
-    const muzzleY = tank.y + Math.sin(tank.angle) * (TANK_RADIUS + 2);
+    const aimX = Math.cos(tank.angle);
+    const aimY = Math.sin(tank.angle);
+    const muzzleOffset = TANK_RADIUS + 2;
+    const muzzleContact = firstWallContact(tank.x, tank.y, aimX, aimY, muzzleOffset);
+    const spawnDistance = muzzleContact ? Math.max(0, muzzleContact.distance - 0.01) : muzzleOffset;
+    const muzzleX = tank.x + aimX * spawnDistance;
+    const muzzleY = tank.y + aimY * spawnDistance;
     tank.recoil = firedWeapon === 'shotgun' ? 5.5 : firedWeapon === 'gatling' ? 2.5 : 4.2;
     tank.muzzleFlash = 0.08;
     getTel(tank.id).shotsFired++;
@@ -2075,26 +2093,20 @@
   }
 
   // ===== COLLISION RESOLUTION =====
-  function bounceAtWalls(b) {
-    // Bounce off walls
-    const br = WALL_CONTACT;
-    let bounced = false;
-    for (const w of maze.walls) {
-      if (w.horz) {
-        if (b.x >= w.x1 - br && b.x <= w.x2 + br && Math.abs(b.y - w.y1) <= br) {
-          b.vy = -b.vy;
-          b.y = w.y1 + (b.y < w.y1 ? -br - 0.5 : br + 0.5);
-          bounced = true;
-        }
-      } else {
-        if (b.y >= w.y1 - br && b.y <= w.y2 + br && Math.abs(b.x - w.x1) <= br) {
-          b.vx = -b.vx;
-          b.x = w.x1 + (b.x < w.x1 ? -br - 0.5 : br + 0.5);
-          bounced = true;
-        }
-      }
-    }
-    return bounced;
+  function advanceBullet(bullet, dt) {
+    const speed = Math.hypot(bullet.vx, bullet.vy);
+    const dx = bullet.vx / speed;
+    const dy = bullet.vy / speed;
+    const distance = speed * dt;
+    const contact = firstWallContact(bullet.x, bullet.y, dx, dy, distance);
+    const travel = contact ? Math.max(0, contact.distance - 0.01) : distance;
+    bullet.x += dx * travel;
+    bullet.y += dy * travel;
+    bullet.trailLength = contact ? 0 : Math.min(11, (bullet.trailLength ?? 0) + travel);
+    if (!contact) return false;
+    if (contact.axis === 'x') bullet.vx = -bullet.vx;
+    else bullet.vy = -bullet.vy;
+    return true;
   }
 
   function resolveTankWalls(tank, walls = maze.walls) {
@@ -2291,10 +2303,7 @@
 
       let removed = false;
       for (let s = 0; s < subSteps && !removed; s++) {
-        b.x += b.vx * subDt;
-        b.y += b.vy * subDt;
-
-        if (bounceAtWalls(b)) {
+        if (advanceBullet(b, subDt)) {
           b.bouncesLeft--;
           b.bouncesDone = (b.bouncesDone || 0) + 1;
           if (b.bouncesLeft < 0) {
@@ -2464,6 +2473,7 @@
 
   godButton.onclick = () => {
     vision = !vision;
+    if (vision) trackGame('god_view_enabled');
     document.body.classList.toggle('vision',vision);
     godButton.setAttribute('aria-pressed',String(vision));
     visionBar.hidden = !vision;
@@ -2758,8 +2768,9 @@
     // Bullets with motion trail & metallic shine
     for (const b of bullets) {
       const spd = Math.hypot(b.vx, b.vy) || 1;
-      const tx = b.x - (b.vx / spd) * 11;
-      const ty = b.y - (b.vy / spd) * 11;
+      const trailLength = b.trailLength ?? 0;
+      const tx = b.x - (b.vx / spd) * trailLength;
+      const ty = b.y - (b.vy / spd) * trailLength;
       ctx.strokeStyle = (dark ? signal[b.ownerId] : b.color) + '70';
       ctx.lineWidth = BULLET_RADIUS * 1.3;
       ctx.lineCap = 'round';
@@ -3101,9 +3112,9 @@ Task: Write the JavaScript controller for one tank. The game calls decide(me, st
 - Tank radius is ${config.tankRadius}. If its center is less than ${config.tankRadius + config.wallThickness / 2} pixels from a wall segment, it is pushed away. Overlapping tanks are each pushed by half the overlap distance. These collisions do not damage tanks.
 - fire: true requests a shot. Firing requires zero cooldown and fewer active bullets than the equipped weapon's firing threshold. All active bullets owned by the tank count regardless of which weapon fired them.
 - normal: unlimited ammo, 0.42-second cooldown, firing threshold ${config.maxBullets}. A discharge creates one bullet along the tank heading at speed ${config.bulletSpeed}, with lifetime ${config.bulletLife} seconds and up to ${config.maxBounces} bounces.${powerups}
-- All bullets spawn ${config.tankRadius + 2} pixels ahead of the tank center and have radius ${config.bulletRadius}. Existing bullets keep moving after their shooter is destroyed, until the round ends.
+- Bullets have radius ${config.bulletRadius} and spawn ${config.tankRadius + 2} pixels ahead of the tank center unless a wall is in the way. In that case, they spawn just before the wall contact point. Existing bullets keep moving after their shooter is destroyed, until the round ends.
 - Bullets are processed newest first. Age increases by dt and a bullet is removed when it reaches its lifetime. Otherwise, the step is divided into 3 equal substeps, each handling movement, wall contact and then tank contact. Bullets do not collide with each other.
-- Each wall segment's axis-aligned bounds are expanded by ${config.bulletRadius + config.wallThickness / 2} pixels on all sides. If the bullet center enters or touches the expanded bounds, a horizontal wall reverses vy and a vertical wall reverses vx. The center is moved 0.5 pixels beyond the corresponding edge. A substep with wall contact subtracts one remaining bounce. The bullet is removed if that count becomes negative.
+- Wall collision checks the swept path of the bullet center against each wall segment's axis-aligned bounds, expanded by ${config.bulletRadius + config.wallThickness / 2} pixels on all sides. The bullet stops just before the first contact for that substep and reverses the velocity component perpendicular to the contacted face, including wall end caps. This subtracts one remaining bounce. The bullet is removed if that count becomes negative.
 - A bullet ignores its shooter while age is below ${config.selfHitGrace} seconds. It can damage the shooter after that. Invulnerable tanks are ignored. A bullet is removed and deals 1 HP of damage when its center comes within ${config.tankRadius + config.bulletRadius} pixels of an eligible tank's center. A tank with zero HP is destroyed. A surviving tank is invulnerable for 0.45 seconds.
 
 4. JavaScript API
@@ -3302,7 +3313,10 @@ ${currentCode}
       : `${roster.length} 辆坦克使用内置策略，随时可以暂停或接管。`;
     welcome.showModal();
   }
-  document.getElementById('watch').onclick = () => welcome.close();
+  document.getElementById('watch').onclick = () => {
+    trackGame('watch_start', { rounds: totalGames });
+    welcome.close();
+  };
   document.getElementById('setup').onclick = () => {
     welcome.close();
     openWorkbench(null, true);
@@ -3352,6 +3366,7 @@ ${currentCode}
   }
 
   function openWorkbench(tankId, initial = false) {
+    trackGame('strategy_open');
     fromWelcome = initial;
     playButton.textContent = initial ? '保存并开赛' : `保存并重开 ${totalGames} 局`;
     Object.keys(keys).forEach(k => keys[k] = false);
@@ -3392,6 +3407,7 @@ ${currentCode}
     promptPreview.value = text;
     try {
       await navigator.clipboard.writeText(text);
+      trackGame('rules_copied');
       copyStatus.textContent = '已复制英文规则。去 ' + platforms[aiSelect.value][0] + ' 发送规则，再回来粘贴代码。';
     } catch (_) {
       promptPreview.classList.add('show');
@@ -3478,6 +3494,7 @@ ${currentCode}
         }
         releaseController(id);
         customCodeMap[id] = rawCode;
+        trackGame('strategy_saved');
         delete aiErrorMap[id];
       } else {
         delete customCodeMap[id];
@@ -3495,6 +3512,7 @@ ${currentCode}
       aiSelect.value = id;
       loadSelectedTankIntoEditor();
       if (play) {
+        trackGame('configured_match_start', { rounds: totalGames });
         workbench.close();
         if (humanMode) document.getElementById('btnHuman').click();
         document.getElementById('btnReset').click();
@@ -3580,6 +3598,42 @@ ${currentCode}
     e.target.value = '';
   });
 
+  // Only fixed game events and numeric/boolean settings are sent to analytics.
+  const analyticsQueue = [];
+  let analyticsLoading = false;
+  function initAnalytics() {
+    const config = document.getElementById('analyticsConfig');
+    if (location.hostname !== 'branzoom.github.io' || !config.dataset.script || !config.dataset.websiteId) return;
+    const url = new URL(config.dataset.script);
+    if (url.protocol !== 'https:') return;
+    analyticsLoading = true;
+    const tracker = document.createElement('script');
+    tracker.src = url.href;
+    tracker.async = true;
+    tracker.dataset.websiteId = config.dataset.websiteId;
+    tracker.dataset.domains = location.hostname;
+    tracker.dataset.excludeSearch = 'true';
+    tracker.dataset.excludeHash = 'true';
+    tracker.dataset.doNotTrack = 'true';
+    tracker.onload = () => {
+      analyticsLoading = false;
+      for (const [name, data] of analyticsQueue.splice(0)) trackGame(name, data);
+    };
+    tracker.onerror = () => {
+      analyticsLoading = false;
+      analyticsQueue.length = 0;
+    };
+    document.head.append(tracker);
+  }
+
+  function trackGame(name, data) {
+    if (window.umami?.track) {
+      try { Promise.resolve(window.umami.track(name, data)).catch(() => {}); } catch {}
+    } else if (analyticsLoading && analyticsQueue.length < 32) {
+      analyticsQueue.push([name, data]);
+    }
+  }
+
   // ===== MAIN LOOP =====
   loadFromStorage();
   ensureAudio();
@@ -3587,6 +3641,7 @@ ${currentCode}
   syncRulesUI();
   startRound();
 
+  initAnalytics();
   showWelcome();
   let lastTime = performance.now();
   async function loop(now) {
