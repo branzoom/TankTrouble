@@ -782,7 +782,7 @@
       <label for="aiSelect"><strong>1　选择坦克</strong></label>
       <select id="aiSelect"></select>
       <label for="tankNameInput">队名</label>
-      <input type="text" id="tankNameInput" maxlength="18" style="width:125px">
+      <input type="text" id="tankNameInput" maxlength="32" style="width:125px">
       <label><input type="checkbox" id="tankEnabledInput" checked> 参战</label>
       <span class="hint" id="tankModeHint"></span>
     </div>
@@ -848,15 +848,15 @@
   };
 
   const DEFAULT_MODELS = [
-    { id: 'gpt',      name: 'GPT-5',         color: '#1e7e4f', enabled: true },
-    { id: 'claude',   name: 'Claude Opus',   color: '#c06c4e', enabled: true },
-    { id: 'sonnet',   name: 'Claude Sonnet', color: '#b58c52', enabled: true },
-    { id: 'gemini',   name: 'Gemini Pro',    color: '#63489c', enabled: true },
-    { id: 'deepseek', name: 'DeepSeek',      color: '#3b69b8', enabled: true },
-    { id: 'qwen',     name: 'Qwen',          color: '#5656b8', enabled: true },
-    { id: 'doubao',   name: 'Doubao',        color: '#a83b5d', enabled: true },
-    { id: 'grok',     name: 'Grok',          color: '#222222', enabled: true },
-    { id: 'kimi',     name: 'Kimi',          color: '#64748b', enabled: true }
+    { id: 'gpt',      name: 'GPT-6.3 Astra', legacyName: 'GPT-5',         color: '#1e7e4f', enabled: true },
+    { id: 'claude',   name: 'Claude Fable 5.2', legacyName: 'Claude Opus',   color: '#c06c4e', enabled: true },
+    { id: 'sonnet',   name: 'Claude Opus 5.5', legacyName: 'Claude Sonnet', color: '#b58c52', enabled: true },
+    { id: 'gemini',   name: 'Gemini 4 Carbon', legacyName: 'Gemini Pro',    color: '#63489c', enabled: true },
+    { id: 'deepseek', name: 'DeepSeek V4.1 Flash 1017', legacyName: 'DeepSeek',      color: '#3b69b8', enabled: true },
+    { id: 'qwen',     name: 'Qwen4-Max', legacyName: 'Qwen',          color: '#5656b8', enabled: true },
+    { id: 'doubao',   name: 'Doubao Seed 2.1 Pro', legacyName: 'Doubao',        color: '#a83b5d', enabled: true },
+    { id: 'grok',     name: 'Grok 4.7', legacyName: 'Grok',          color: '#222222', enabled: true },
+    { id: 'kimi',     name: 'Kimi K3.1 Pro', legacyName: 'Kimi',          color: '#64748b', enabled: true }
   ];
 
   // ===== PERSISTENT STATE =====
@@ -889,6 +889,16 @@
     return result;
   }
 
+  function restoreModel(saved, savedCode) {
+    const target = models.find(model => model.id === saved?.id);
+    if (!target) return;
+    const name = typeof saved.name === 'string' ? saved.name.trim().slice(0, 32) : '';
+    const hasCustomCode = typeof savedCode === 'string' && !!savedCode.trim() && savedCode.length <= 200000;
+    const preset = DEFAULT_MODELS.find(model => model.id === target.id);
+    target.name = name && (name !== preset.legacyName || hasCustomCode) ? name : preset.name;
+    if (typeof saved.enabled === 'boolean') target.enabled = saved.enabled;
+  }
+
   function loadFromStorage() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -896,13 +906,7 @@
       const data = JSON.parse(raw);
       if (data.rules) rules = normalizeRules(data.rules);
       if (Array.isArray(data.models)) {
-        for (const saved of data.models) {
-          const target = models.find(m => m.id === saved.id);
-          if (target) {
-            if (typeof saved.name === 'string' && saved.name.trim()) target.name = saved.name.trim().slice(0, 18);
-            if (typeof saved.enabled === 'boolean') target.enabled = saved.enabled;
-          }
-        }
+        for (const saved of data.models) restoreModel(saved, data.customCodeMap?.[saved?.id]);
       }
       if (data.customCodeMap && typeof data.customCodeMap === 'object') {
         for (const [id, code] of Object.entries(data.customCodeMap)) {
@@ -3024,6 +3028,7 @@
       card.classList.toggle('out', !t.alive);
       card.classList.toggle('winner',won);
       card.querySelector('.total-name').textContent = m.name;
+      card.title = m.name;
       card.querySelector('.round-state').textContent =
         (won ? '获胜' : t.alive ? t.hp+' HP' : '阵亡') + '\n'+kills+' 杀';
     }
@@ -3452,7 +3457,7 @@ ${currentCode}
   async function saveTank(play) {
     const id = aiSelect.value;
     const m = models.find(x => x.id === id);
-    const newName = tankNameInput.value.trim().slice(0, 18);
+    const newName = tankNameInput.value.trim().slice(0, 32);
     const prevEnabled = m.enabled;
     if (!tankEnabledInput.checked && models.filter(x => x.enabled && x.id !== id).length < 2) {
       codeStatus.className = 'modal-status';
@@ -3566,15 +3571,7 @@ ${currentCode}
         }
         if (Object.keys(imported).length && !confirm('此配置含自定义代码，将在隔离环境中运行。仅导入可信文件，继续吗？')) return;
         if (data.rules) rules = normalizeRules(data.rules);
-        if (Array.isArray(data.models)) {
-          for (const saved of data.models) {
-            const target = models.find(m => m.id === saved.id);
-            if (target) {
-              if (saved.name) target.name = String(saved.name).slice(0, 18);
-              if (typeof saved.enabled === 'boolean') target.enabled = saved.enabled;
-            }
-          }
-        }
+        for (const saved of data.models) restoreModel(saved, imported[saved.id]);
         if (models.filter(m=>m.enabled).length < 2) {
           models[0].enabled = models[1].enabled = true;
         }
