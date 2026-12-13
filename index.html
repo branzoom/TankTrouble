@@ -852,7 +852,7 @@
     { id: 'claude',   name: 'Claude Fable 5.2', legacyName: 'Claude Opus',   color: '#c06c4e', enabled: true },
     { id: 'sonnet',   name: 'Claude Opus 5.5', legacyName: 'Claude Sonnet', color: '#b58c52', enabled: true },
     { id: 'gemini',   name: 'Gemini 4 Carbon', legacyName: 'Gemini Pro',    color: '#63489c', enabled: true },
-    { id: 'deepseek', name: 'DeepSeek V4.1 Flash 1017', legacyName: 'DeepSeek',      color: '#3b69b8', enabled: true },
+    { id: 'deepseek', name: 'DeepSeek V4.1', fullName: 'DeepSeek V4.1 Flash 1017', legacyName: 'DeepSeek',      color: '#3b69b8', enabled: true },
     { id: 'qwen',     name: 'Qwen4-Max', legacyName: 'Qwen',          color: '#5656b8', enabled: true },
     { id: 'doubao',   name: 'Doubao Seed 2.1 Pro', legacyName: 'Doubao',        color: '#a83b5d', enabled: true },
     { id: 'grok',     name: 'Grok 4.7', legacyName: 'Grok',          color: '#222222', enabled: true },
@@ -895,7 +895,8 @@
     const name = typeof saved.name === 'string' ? saved.name.trim().slice(0, 32) : '';
     const hasCustomCode = typeof savedCode === 'string' && !!savedCode.trim() && savedCode.length <= 200000;
     const preset = DEFAULT_MODELS.find(model => model.id === target.id);
-    target.name = name && (name !== preset.legacyName || hasCustomCode) ? name : preset.name;
+    const usePresetName = !name || name === preset.fullName || (name === preset.legacyName && !hasCustomCode);
+    target.name = usePresetName ? preset.name : name;
     if (typeof saved.enabled === 'boolean') target.enabled = saved.enabled;
   }
 
@@ -3348,8 +3349,11 @@ ${currentCode}
     const [platform, url] = platforms[id];
     provider.href = url;
     provider.textContent = '打开 ' + platform + ' ↗';
+    const defaultModel = DEFAULT_MODELS.find(model => model.id === id);
+    const modelHint = defaultModel.fullName && m.name === defaultModel.name
+      ? `完整型号为 ${defaultModel.fullName}。` : '';
     document.getElementById('sendGuide').textContent =
-      `复制规则，在 ${platform} 选择想用的模型，粘贴并发送。也可以发给其他模型。游戏不会自动发送。`;
+      `复制规则，在 ${platform} 选择想用的模型，粘贴并发送。${modelHint}也可以发给其他模型。游戏不会自动发送。`;
     promptPreview.classList.remove('show');
     copyStatus.textContent = '';
     document.getElementById('btnResetCode').disabled = !customCodeMap[id];
