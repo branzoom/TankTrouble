@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<meta id="analyticsConfig" data-script="" data-website-id="">
+<meta id="analyticsConfig" data-script="https://umami-i.brazom.com/script.js" data-website-id="bd4f446f-a997-4fba-8c31-3f01d7c793c4">
 <title>TANK TROUBLE 2 — AI Model Arena</title>
 <style>
   :root {
@@ -3603,7 +3603,9 @@ ${currentCode}
   let analyticsLoading = false;
   function initAnalytics() {
     const config = document.getElementById('analyticsConfig');
-    if (location.hostname !== 'branzoom.github.io' || !config.dataset.script || !config.dataset.websiteId) return;
+    if (location.hostname !== 'branzoom.github.io' ||
+        !['/TankTrouble', '/TankTrouble/', '/TankTrouble/index.html'].includes(location.pathname)) return;
+    if (!config.dataset.script || !config.dataset.websiteId) return;
     const url = new URL(config.dataset.script);
     if (url.protocol !== 'https:') return;
     analyticsLoading = true;
