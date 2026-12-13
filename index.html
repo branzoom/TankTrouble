@@ -790,11 +790,7 @@
         <p id="sendGuide"></p>
       </div>
       <div class="btn-group">
-        <select id="rulesLanguage" aria-label="比赛规则语言">
-          <option value="en" selected>English</option>
-          <option value="zh">简体中文</option>
-        </select>
-        <button id="btnCopyPrompt" class="accent-blue">复制比赛规则</button>
+        <button id="btnCopyPrompt" class="accent-blue">复制英文规则</button>
         <a id="provider" target="_blank" rel="noopener noreferrer"></a>
         <button id="btnPreviewPrompt">预览规则</button>
       </div>
@@ -3080,12 +3076,15 @@
   }
 
   // No model names, sample actions, match history or strategy text in the rules.
-  function generateEnglishRules(config) {
+  function generateLLMPrompt() {
+    const config = aiConfig();
     const powerups = rules.enablePowerups ? `
 - The first pickup becomes due at 4 seconds. After each spawn, the next pickup becomes due after a random 6.5 to 11.5 seconds. At most 2 pickups are present. If the limit is reached, spawning waits for a free slot. Each pickup appears at a random cell center, with equal probability for either weapon below. A tank collects a pickup automatically when its center is less than ${config.tankRadius + 11} pixels away. It replaces the current weapon and ammo, preserving cooldown. Each successful discharge consumes one charge. The weapon reverts to normal when charges run out.
 - shotgun: 3 charges, 0.55-second cooldown, firing threshold ${config.maxBullets}. Each discharge creates 5 bullets at angular offsets -0.26, -0.13, 0, 0.13 and 0.26 radians. The threshold is checked once before the group is created. Bullet speed is 1.05 times normal, lifetime is ${Math.min(3.5, config.bulletLife)} seconds, and the bounce limit is ${Math.min(2, config.maxBounces)}.
 - gatling: 14 charges, 0.12-second cooldown, firing threshold ${Math.max(8, config.maxBullets * 2)}. Each discharge creates one bullet with a uniformly random angular offset in [-0.05, 0.05) radians. Bullet speed is 1.2 times normal, lifetime is ${Math.min(4, config.bulletLife)} seconds, and the bounce limit is ${Math.min(2, config.maxBounces)}.` : '\n- Pickups are disabled for this match. state.powerups is empty.';
     return `AI Tank Arena | Match Rules and Control API
+
+Task: Write the JavaScript controller for one tank. The game calls decide(me, state, helpers) and uses its returned { throttle, turn, fire } for that physics step. Output only the complete synchronous function, ready to paste into the game. The input fields and return types are defined in section 4.
 
 1. Match format
 - This match is scheduled for ${totalGames} rounds with 2 to 9 tanks per round. At the end of each physics step, if exactly one tank is alive, that tank wins the round. A round is drawn if no tanks survive or if multiple tanks remain at 90 seconds.
@@ -3118,48 +3117,6 @@
 - state.maze = { cols, rows, cellSize, offsetX, offsetY, cells, walls }. offsetX and offsetY locate the maze's top-left corner. cellSize is the cell edge length. cells[r][c] = { N, E, S, W }, with zero-based indices and true for a walled side. walls lists wall centerline segments as { x1, y1, x2, y2, horz }, where horz is true for horizontal walls. The cells and walls arrays and their contents are frozen.
 - state.config = ${JSON.stringify(config)}
 - helpers.worldToCell(x,y) returns { r, c }, clamped to the maze boundaries. helpers.cellCenter(r,c) returns the cell center { x, y }. helpers.normAngle(a) returns the equivalent angle in [-π, π]. helpers.dist(x1,y1,x2,y2) returns Euclidean distance.`;
-  }
-
-  function generateLLMPrompt() {
-    const config = aiConfig();
-    if (rulesLanguage.value === 'en') return generateEnglishRules(config);
-    const special = rules.enablePowerups ? `
-- 道具首次在第 4 秒到期，此后每次生成后随机等待 6.5 至 11.5 秒。场上最多 2 个，满额时延至有空位的物理步。位置为随机格中心，以下两类等概率。坦克中心与道具距离小于 ${TANK_RADIUS + 11} 时自动拾取，替换装备及弹药，保留当前冷却。特殊装备每次成功开火消耗 1 次，用完恢复 normal。
-- shotgun：可开火 3 次，冷却 0.55，开火门槛 ${rules.maxBullets}。一次生成 5 颗，方向偏差依次为 −0.26、−0.13、0、0.13、0.26 弧度。只在整组生成前检查一次门槛。速度为普通弹的 1.05 倍，寿命 ${Math.min(3.5,rules.bulletLife)}，最多反弹 ${Math.min(2,rules.maxBounces)} 次。
-- gatling：可开火 14 次，冷却 0.12，开火门槛 ${Math.max(8,rules.maxBullets*2)}。一次生成 1 颗，方向偏差在 [−0.05, 0.05) 弧度均匀随机。速度为普通弹的 1.2 倍，寿命 ${Math.min(4,rules.bulletLife)}，最多反弹 ${Math.min(2,rules.maxBounces)} 次。` : '\n- 本场关闭道具，powerups 为空数组。';
-    return `AI 坦克对战｜比赛规则与控制接口
-
-一、赛制
-- 本场设 ${totalGames} 局，每局 2 至 9 辆坦克，各自独立计分。每个物理步结束时检查存活数。仅剩 1 辆时该车获胜；全部阵亡，或达到 90 秒仍有多辆存活，该局平局。
-- 每胜一局记 1 胜，平局无人获胜。击毁其他坦克记 1 次击杀，自伤阵亡不计击杀。总排名按胜场降序，其次按击杀数降序，两项相同则并列。跳过的未完成局不计成绩。
-
-二、场地与时间
-- 距离单位为像素，时间单位为游戏秒，角度单位为弧度。画布 ${CANVAS_W}×${CANVAS_H}，原点在左上，x 向右、y 向下。角度 0 朝右，正方向顺时针。
-- 每局随机生成连通迷宫，5 至 8 行、8 至 12 列，墙厚 ${WALL_THICKNESS}。系统按随机顺序分配不同格中心作为出生点。候选格与已分配位置相距至少 140 像素，候选为空时从剩余格子中随机分配，初始方向随机，初始血量 ${rules.maxHp}，初始装备 normal，初始冷却 ${OPENING_DELAY} 秒。
-- 每个物理步为每辆存活的自定义 AI 坦克调用一次控制函数，使用同一步的独立快照。步长 dt 随渲染帧变化，最大 0.05；倍速会在一帧内执行多个物理步。
-- 步内顺序：更新时间与道具，生成 state 快照，计算各车控制指令（me.cooldown 已扣除本步时长）；按坦克顺序分别更新冷却和无敌计时、转向、移动、处理墙碰撞、开火、拾取；再处理坦克间推移、子弹与胜负判定。
-
-三、控制与碰撞
-- turn 和 throttle 限制在 [−1, 1]。角度变化为 turn × ${TANK_TURN_SPEED} × dt。沿转向后的朝向移动，速度为 throttle ×（throttle 非负时取 ${TANK_SPEED}，负时取 ${TANK_BACK_SPEED}）。炮口与车身同向。
-- 坦克半径 ${TANK_RADIUS}。中心到墙线段距离小于 ${TANK_RADIUS+WALL_THICKNESS/2} 时向外推移。两车重叠时各推开重叠距离的一半，碰撞本身不扣血。
-- fire 为 true 时执行一次开火检查。仅当冷却为 0 且自己的在场子弹总数小于当前装备的开火门槛时发射。不同装备的在场子弹合并计数。
-- normal：无弹药次数限制，冷却 0.42，开火门槛 ${rules.maxBullets}。一次沿车身方向生成 1 颗，速度 ${BULLET_SPEED}，寿命 ${rules.bulletLife}，最多反弹 ${rules.maxBounces} 次。${special}
-- 所有子弹从车身中心沿朝向前方 ${TANK_RADIUS+2} 处生成，半径 ${BULLET_RADIUS}。发射者阵亡后，已发射的子弹在本局内继续运动。
-- 按生成顺序从新到旧处理子弹。先将弹龄增加 dt，达到寿命即移除，否则分 3 个等时子步，每子步依次移动、判墙、判坦克。子弹之间无碰撞。
-- 墙线段的轴对齐包围框四边各扩展 ${BULLET_RADIUS+WALL_THICKNESS/2}。弹心进入或触及该区域时，水平墙反转 vy，竖直墙反转 vx，弹心移至对应侧边界外 0.5。每个发生碰墙的子步只扣 1 次反弹额度，额度变负即移除。
-- 弹龄小于 ${SELF_HIT_GRACE} 时忽略发射者，此后同样判定自伤。无敌期间忽略命中。弹心到可命中坦克中心距离小于 ${TANK_RADIUS+BULLET_RADIUS} 时，子弹消失，该车扣 1 HP；归零即阵亡，未归零则无敌 0.45 秒。
-
-四、JavaScript 接口
-- 每辆车在独立的浏览器 Worker 中执行，不能访问网页 DOM。每局重建运行环境，首次调用含启动限时 2500 毫秒，后续单步限时 350 毫秒。运行报错、超时或返回值不合要求时，该车本局停止输出指令。
-- 输出一个同步 JavaScript 函数，签名为 function decide(me, state, helpers)。返回对象字段为 throttle（有限数值）、turn（有限数值）、fire（布尔值）。
-- me = { id, x, y, angle, hp, maxHp, cooldown, weapon, weaponAmmo, activeBullets, memory }。id 为字符串；cooldown 是剩余冷却秒数；weaponAmmo 是特殊装备剩余开火次数，普通装备为 0；activeBullets 是自己的在场子弹数；memory 是该车本局内跨调用保留的对象，每局初始化为 {}。
-- state.time 为本局已过时间，state.dt 为本步时长，state.round 为从 1 开始的局号。
-- state.tanks 为快照时所有存活坦克（含本车）的数组，元素为 { id, x, y, angle, hp, weapon }。
-- state.bullets 为在场子弹数组，元素为 { x, y, vx, vy, ownerId, age, remainingLife, bouncesLeft }。vx、vy 为速度分量；age 为弹龄；remainingLife、bouncesLeft 为剩余寿命和剩余反弹次数。
-- state.powerups 为道具数组，元素为 { x, y, type }。
-- state.maze = { cols, rows, cellSize, offsetX, offsetY, cells, walls }。offsetX、offsetY 为迷宫左上角坐标，cellSize 为格边长。cells[r][c] = { N, E, S, W }，行列从 0 开始，true 表示该侧有墙。walls 是墙中心线段数组，元素为 { x1, y1, x2, y2, horz }，horz 为 true 表示水平墙。cells、walls 及其元素均已冻结。
-- state.config = ${JSON.stringify(config)}
-- helpers.worldToCell(x,y) 返回 { r, c }，越界时截到边界格；helpers.cellCenter(r,c) 返回格中心 { x, y }；helpers.normAngle(a) 返回 [−π, π] 内的等价角；helpers.dist(x1,y1,x2,y2) 返回欧氏距离。`;
   }
 
   // ===== OBJECTIVE BATTLE REVIEW PROMPT (Per-Tank Replay & Telemetry) =====
@@ -3317,7 +3274,6 @@ ${currentCode}
   const aiCodeInput = document.getElementById('aiCodeInput');
   const codeStatus = document.getElementById('codeStatus');
   const promptPreview = document.getElementById('promptPreview');
-  const rulesLanguage = document.getElementById('rulesLanguage');
 
   const workbench = document.getElementById('codeModal');
   const welcome = document.getElementById('welcome');
@@ -3426,26 +3382,18 @@ ${currentCode}
   document.getElementById('btnCloseModal').onclick = closeWorkbench;
   workbench.oncancel = e => { e.preventDefault(); closeWorkbench(); };
 
-  rulesLanguage.addEventListener('change', () => {
-    promptPreview.value = generateLLMPrompt();
-    copyStatus.textContent = '';
-  });
-
   document.getElementById('btnPreviewPrompt').addEventListener('click', () => {
     promptPreview.value = generateLLMPrompt();
     promptPreview.classList.toggle('show');
   });
 
   document.getElementById('btnCopyPrompt').addEventListener('click', async () => {
-    const language = rulesLanguage.value;
     const text = generateLLMPrompt();
     promptPreview.value = text;
     try {
       await navigator.clipboard.writeText(text);
-      if (rulesLanguage.value !== language) return;
-      copyStatus.textContent = (language === 'en' ? '已复制英文规则。去 ' : '已复制中文规则。去 ') + platforms[aiSelect.value][0] + ' 发送规则，再回来粘贴代码。';
+      copyStatus.textContent = '已复制英文规则。去 ' + platforms[aiSelect.value][0] + ' 发送规则，再回来粘贴代码。';
     } catch (_) {
-      if (rulesLanguage.value !== language) return;
       promptPreview.classList.add('show');
       promptPreview.select();
       copyStatus.textContent = '已选中规则，请按 ⌘C 或 Ctrl+C 复制。';
