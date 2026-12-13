@@ -790,6 +790,10 @@
         <p id="sendGuide"></p>
       </div>
       <div class="btn-group">
+        <select id="rulesLanguage" aria-label="比赛规则语言">
+          <option value="en" selected>English</option>
+          <option value="zh">简体中文</option>
+        </select>
         <button id="btnCopyPrompt" class="accent-blue">复制比赛规则</button>
         <a id="provider" target="_blank" rel="noopener noreferrer"></a>
         <button id="btnPreviewPrompt">预览规则</button>
@@ -3076,7 +3080,49 @@
   }
 
   // No model names, sample actions, match history or strategy text in the rules.
+  function generateEnglishRules(config) {
+    const powerups = rules.enablePowerups ? `
+- The first pickup becomes due at 4 seconds. After each spawn, the next pickup becomes due after a random 6.5 to 11.5 seconds. At most 2 pickups are present. If the limit is reached, spawning waits for a free slot. Each pickup appears at a random cell center, with equal probability for either weapon below. A tank collects a pickup automatically when its center is less than ${config.tankRadius + 11} pixels away. It replaces the current weapon and ammo, preserving cooldown. Each successful discharge consumes one charge. The weapon reverts to normal when charges run out.
+- shotgun: 3 charges, 0.55-second cooldown, firing threshold ${config.maxBullets}. Each discharge creates 5 bullets at angular offsets -0.26, -0.13, 0, 0.13 and 0.26 radians. The threshold is checked once before the group is created. Bullet speed is 1.05 times normal, lifetime is ${Math.min(3.5, config.bulletLife)} seconds, and the bounce limit is ${Math.min(2, config.maxBounces)}.
+- gatling: 14 charges, 0.12-second cooldown, firing threshold ${Math.max(8, config.maxBullets * 2)}. Each discharge creates one bullet with a uniformly random angular offset in [-0.05, 0.05) radians. Bullet speed is 1.2 times normal, lifetime is ${Math.min(4, config.bulletLife)} seconds, and the bounce limit is ${Math.min(2, config.maxBounces)}.` : '\n- Pickups are disabled for this match. state.powerups is empty.';
+    return `AI Tank Arena | Match Rules and Control API
+
+1. Match format
+- This match is scheduled for ${totalGames} rounds with 2 to 9 tanks per round. At the end of each physics step, if exactly one tank is alive, that tank wins the round. A round is drawn if no tanks survive or if multiple tanks remain at 90 seconds.
+- A round win adds one win. A draw awards none. Destroying another tank adds one kill, including damage from bullets fired before the shooter's death. Self-inflicted deaths award no kill. Standings sort by wins descending, then kills descending. Equal wins and kills share a rank. Skipped, unfinished rounds do not count.
+
+2. Arena and time
+- Distance is in pixels, time in game seconds, and angles in radians. The canvas is ${CANVAS_W} by ${CANVAS_H}. The origin is at the top left, positive x points right and positive y points down. Angle 0 faces right and positive rotation is clockwise.
+- Each round generates a connected maze with 5 to 8 rows, 8 to 12 columns and wall thickness ${config.wallThickness}. Tanks spawn at distinct cell centers in randomized assignment order. The candidate cells are at least 140 pixels from earlier assigned spawns. If none qualify, a random remaining cell is used. Each tank starts with a random heading, ${config.maxHp} HP, the normal weapon and a ${OPENING_DELAY}-second cooldown.
+- Each live custom-controlled tank receives one call per physics step, with its own copy of the same step's snapshot. dt varies with rendering time and is capped at 0.05 seconds. Faster playback runs multiple physics steps per rendered frame.
+- Step order: advance time and pickups, take the state snapshot, and obtain control commands with me.cooldown already reduced by dt. Then process each tank's cooldown and invulnerability timers, rotation, movement, wall collisions, firing and pickup collection in tank order. Resolve tank-to-tank separation, then process bullets and the round outcome.
+
+3. Controls and collisions
+- turn and throttle are clamped to [-1, 1]. Heading changes by turn * ${config.tankTurnSpeed} * dt. The tank then moves along its new heading at signed speed throttle * ${config.tankSpeed} for nonnegative throttle or throttle * ${config.tankBackSpeed} for negative throttle. The cannon faces the same way as the tank.
+- Tank radius is ${config.tankRadius}. If its center is less than ${config.tankRadius + config.wallThickness / 2} pixels from a wall segment, it is pushed away. Overlapping tanks are each pushed by half the overlap distance. These collisions do not damage tanks.
+- fire: true requests a shot. Firing requires zero cooldown and fewer active bullets than the equipped weapon's firing threshold. All active bullets owned by the tank count regardless of which weapon fired them.
+- normal: unlimited ammo, 0.42-second cooldown, firing threshold ${config.maxBullets}. A discharge creates one bullet along the tank heading at speed ${config.bulletSpeed}, with lifetime ${config.bulletLife} seconds and up to ${config.maxBounces} bounces.${powerups}
+- All bullets spawn ${config.tankRadius + 2} pixels ahead of the tank center and have radius ${config.bulletRadius}. Existing bullets keep moving after their shooter is destroyed, until the round ends.
+- Bullets are processed newest first. Age increases by dt and a bullet is removed when it reaches its lifetime. Otherwise, the step is divided into 3 equal substeps, each handling movement, wall contact and then tank contact. Bullets do not collide with each other.
+- Each wall segment's axis-aligned bounds are expanded by ${config.bulletRadius + config.wallThickness / 2} pixels on all sides. If the bullet center enters or touches the expanded bounds, a horizontal wall reverses vy and a vertical wall reverses vx. The center is moved 0.5 pixels beyond the corresponding edge. A substep with wall contact subtracts one remaining bounce. The bullet is removed if that count becomes negative.
+- A bullet ignores its shooter while age is below ${config.selfHitGrace} seconds. It can damage the shooter after that. Invulnerable tanks are ignored. A bullet is removed and deals 1 HP of damage when its center comes within ${config.tankRadius + config.bulletRadius} pixels of an eligible tank's center. A tank with zero HP is destroyed. A surviving tank is invulnerable for 0.45 seconds.
+
+4. JavaScript API
+- Each custom strategy runs in a separate browser Worker without page DOM access. Its environment is recreated each round. The first call, including startup, has a 2500 ms limit. Subsequent calls have a 350 ms limit. An error, timeout or invalid return stops commands from that tank for the current round.
+- Return a synchronous JavaScript function with the signature function decide(me, state, helpers). It must return an object with throttle and turn as finite numbers and fire as a boolean.
+- me = { id, x, y, angle, hp, maxHp, cooldown, weapon, weaponAmmo, activeBullets, memory }. id is a string. cooldown is the remaining cooldown in seconds. weaponAmmo counts remaining special-weapon discharges and is 0 for normal. activeBullets counts your active bullets. memory is initialized to {} each round and persists across that tank's calls.
+- state.time is elapsed round time. state.dt is the step duration. state.round is the 1-based round number.
+- state.tanks lists all tanks alive at snapshot time, including yours. Each entry is { id, x, y, angle, hp, weapon }.
+- state.bullets entries are { x, y, vx, vy, ownerId, age, remainingLife, bouncesLeft }. vx and vy are velocity components. age and remainingLife are in seconds. bouncesLeft is the remaining bounce allowance.
+- state.powerups entries are { x, y, type }.
+- state.maze = { cols, rows, cellSize, offsetX, offsetY, cells, walls }. offsetX and offsetY locate the maze's top-left corner. cellSize is the cell edge length. cells[r][c] = { N, E, S, W }, with zero-based indices and true for a walled side. walls lists wall centerline segments as { x1, y1, x2, y2, horz }, where horz is true for horizontal walls. The cells and walls arrays and their contents are frozen.
+- state.config = ${JSON.stringify(config)}
+- helpers.worldToCell(x,y) returns { r, c }, clamped to the maze boundaries. helpers.cellCenter(r,c) returns the cell center { x, y }. helpers.normAngle(a) returns the equivalent angle in [-π, π]. helpers.dist(x1,y1,x2,y2) returns Euclidean distance.`;
+  }
+
   function generateLLMPrompt() {
+    const config = aiConfig();
+    if (rulesLanguage.value === 'en') return generateEnglishRules(config);
     const special = rules.enablePowerups ? `
 - 道具首次在第 4 秒到期，此后每次生成后随机等待 6.5 至 11.5 秒。场上最多 2 个，满额时延至有空位的物理步。位置为随机格中心，以下两类等概率。坦克中心与道具距离小于 ${TANK_RADIUS + 11} 时自动拾取，替换装备及弹药，保留当前冷却。特殊装备每次成功开火消耗 1 次，用完恢复 normal。
 - shotgun：可开火 3 次，冷却 0.55，开火门槛 ${rules.maxBullets}。一次生成 5 颗，方向偏差依次为 −0.26、−0.13、0、0.13、0.26 弧度。只在整组生成前检查一次门槛。速度为普通弹的 1.05 倍，寿命 ${Math.min(3.5,rules.bulletLife)}，最多反弹 ${Math.min(2,rules.maxBounces)} 次。
@@ -3112,7 +3158,7 @@
 - state.bullets 为在场子弹数组，元素为 { x, y, vx, vy, ownerId, age, remainingLife, bouncesLeft }。vx、vy 为速度分量；age 为弹龄；remainingLife、bouncesLeft 为剩余寿命和剩余反弹次数。
 - state.powerups 为道具数组，元素为 { x, y, type }。
 - state.maze = { cols, rows, cellSize, offsetX, offsetY, cells, walls }。offsetX、offsetY 为迷宫左上角坐标，cellSize 为格边长。cells[r][c] = { N, E, S, W }，行列从 0 开始，true 表示该侧有墙。walls 是墙中心线段数组，元素为 { x1, y1, x2, y2, horz }，horz 为 true 表示水平墙。cells、walls 及其元素均已冻结。
-- state.config = ${JSON.stringify(aiConfig())}
+- state.config = ${JSON.stringify(config)}
 - helpers.worldToCell(x,y) 返回 { r, c }，越界时截到边界格；helpers.cellCenter(r,c) 返回格中心 { x, y }；helpers.normAngle(a) 返回 [−π, π] 内的等价角；helpers.dist(x1,y1,x2,y2) 返回欧氏距离。`;
   }
 
@@ -3271,6 +3317,7 @@ ${currentCode}
   const aiCodeInput = document.getElementById('aiCodeInput');
   const codeStatus = document.getElementById('codeStatus');
   const promptPreview = document.getElementById('promptPreview');
+  const rulesLanguage = document.getElementById('rulesLanguage');
 
   const workbench = document.getElementById('codeModal');
   const welcome = document.getElementById('welcome');
@@ -3379,18 +3426,26 @@ ${currentCode}
   document.getElementById('btnCloseModal').onclick = closeWorkbench;
   workbench.oncancel = e => { e.preventDefault(); closeWorkbench(); };
 
+  rulesLanguage.addEventListener('change', () => {
+    promptPreview.value = generateLLMPrompt();
+    copyStatus.textContent = '';
+  });
+
   document.getElementById('btnPreviewPrompt').addEventListener('click', () => {
     promptPreview.value = generateLLMPrompt();
     promptPreview.classList.toggle('show');
   });
 
   document.getElementById('btnCopyPrompt').addEventListener('click', async () => {
+    const language = rulesLanguage.value;
     const text = generateLLMPrompt();
     promptPreview.value = text;
     try {
       await navigator.clipboard.writeText(text);
-      copyStatus.textContent = '已复制。去 ' + platforms[aiSelect.value][0] + ' 发送规则，再回来粘贴代码。';
+      if (rulesLanguage.value !== language) return;
+      copyStatus.textContent = (language === 'en' ? '已复制英文规则。去 ' : '已复制中文规则。去 ') + platforms[aiSelect.value][0] + ' 发送规则，再回来粘贴代码。';
     } catch (_) {
+      if (rulesLanguage.value !== language) return;
       promptPreview.classList.add('show');
       promptPreview.select();
       copyStatus.textContent = '已选中规则，请按 ⌘C 或 Ctrl+C 复制。';
