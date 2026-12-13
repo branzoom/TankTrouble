@@ -375,7 +375,7 @@
   #welcome { width: min(462px, 92vw); }
   .intro { padding: clamp(18px, 4vw, 30px); }
   .lineup { display: flex; gap: 6px; margin-bottom: 16px; }
-  .lineup svg { min-width: 0; }
+  .lineup .tank-portrait { width: min(35px, 9%); min-width: 0; }
   .intro h2 { font-size: 24px; }
   dialog p { margin: 6px 0; line-height: 1.65; }
   .intro p, details { color: #475569; }
@@ -480,7 +480,12 @@
   .finish h2 { font-size:22px; color:#ffe19b; overflow-wrap:anywhere; }
   .podium { display:flex; gap:5px; align-items:flex-end; justify-content:center; margin:12px auto 0; max-width:540px; }
   .podium div { width:32%; min-width:0; }
-  .podium svg { display:inline-block !important; filter:drop-shadow(0 0 2px #ffffff55); }
+  .podium .podium-portraits {
+    width:100%; display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:3px;
+  }
+  .podium .tank-portrait { width:clamp(39px, 8vw, 68px); max-width:100%; filter:drop-shadow(0 0 3px #8aabc955); }
+  .podium .first .tank-portrait { width:clamp(54px, 11vw, 96px); }
+  .podium .shared .tank-portrait { width:clamp(20px, 4vw, 38px); }
   .podium strong { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:3px 0 6px; }
   .podium span { background:#cbd7e9; color:#142139; display:block; padding:9px 0; border-radius:6px 6px 0 0; font-weight:700; }
   .podium .rank1 { background:#ffda80; padding-bottom:26px; }
@@ -496,7 +501,7 @@
   #ranking th { color:#64748b; }
   #ranking :is(td,th):nth-child(2) { text-align:left; font-weight:700; }
   #ranking td:nth-child(4) { font-weight:800; }
-  #ranking i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; }
+  #ranking .tank-portrait { display:inline-block; width:26px; vertical-align:middle; margin-right:6px; }
   #results .modal-actions { margin-top:12px; }
   #reportText { height:100px; }
   @media(max-width:600px){
@@ -586,6 +591,22 @@
   .night .modal-status:not(.ok) { color:#ff99a5; }
   .night .lengths label:has(:checked) { border-color:#61aaff; color:#92caff; }
   .night .total-item.winner .round-state { color:#ffdc71; }
+  .night dialog[id] {
+    --dialog-surface:#21344f;
+    background:var(--dialog-surface);
+    border:1px solid #607a9d;
+    box-shadow:0 26px 80px #01050dc9, 0 0 0 1px #050a148c;
+  }
+  .night dialog::backdrop {
+    background:rgba(2,6,15,.76);
+    backdrop-filter:blur(4px);
+  }
+  .night dialog :is(.intro,.modal,.report) { background:var(--dialog-surface); }
+  .night dialog .finish { background:#172941; }
+  .night dialog :is(.prompt-banner,#awards div) { background:#192a42; border:1px solid #465e7e; }
+  .night dialog .lengths label { background:#192b43; border-color:#536e92; }
+  .night dialog .lengths label:has(:checked) { background:#2b4d76; border-color:#8cc3ff; color:#deeeff; }
+  .night #ranking :is(td,th):nth-child(2) { background:var(--dialog-surface); }
 </style>
 </head>
 <body>
@@ -1202,22 +1223,6 @@
     return `<img class="tank-portrait" src="${tankPortraits[id]}" width="100" height="66" alt="">`;
   }
 
-  function tankSvg(color, size = 24) {
-    const hi = shadeColor(color, 0.22);
-    const lo = shadeColor(color, -0.2);
-    return `<svg width="${size}" height="${Math.round(size * 0.68)}" viewBox="0 0 34 24" style="display:block">
-      <rect x="2" y="1" width="21" height="4.5" rx="1.2" fill="#1f2937" stroke="#000" stroke-width="0.8"/>
-      <rect x="2" y="18.5" width="21" height="4.5" rx="1.2" fill="#1f2937" stroke="#000" stroke-width="0.8"/>
-      <rect x="3" y="4" width="19" height="16" rx="2.6" fill="${color}" stroke="#111" stroke-width="1.5"/>
-      <rect x="4.5" y="5.5" width="16" height="5" rx="1.5" fill="${hi}" opacity="0.45"/>
-      <rect x="4.5" y="14.5" width="16" height="4" rx="1" fill="${lo}" opacity="0.45"/>
-      <rect x="15" y="9.8" width="16" height="4.4" rx="1.2" fill="${color}" stroke="#111" stroke-width="1.4"/>
-      <rect x="28" y="9.2" width="3.2" height="5.6" rx="0.8" fill="#1f2937"/>
-      <circle cx="12.5" cy="12" r="5" fill="${color}" stroke="#111" stroke-width="1.5"/>
-      <circle cx="11.5" cy="10.8" r="2.2" fill="${hi}" opacity="0.7"/>
-    </svg>`;
-  }
-
   // ===== MAZE GENERATION (Braided Recursive Backtracker) =====
   function generateMaze() {
     mazeSeed++;
@@ -1743,7 +1748,10 @@
       const group = rows.filter(m => m.rank === rank);
       if (!group.length) continue;
       const block = document.createElement('div');
-      block.innerHTML = group.map(m => tankSvg(m.color, group.length > 2 ? 24 : rank === 1 ? 54 : 38)).join('');
+      const portraits = document.createElement('div');
+      portraits.className = 'podium-portraits' + (rank === 1 ? ' first' : '') + (group.length > 1 ? ' shared' : '');
+      portraits.innerHTML = group.map(m => tankPortrait(m.id)).join('');
+      block.append(portraits);
       const label = document.createElement('strong');
       label.textContent = label.title = names(group);
       const score = document.createElement('span');
@@ -1786,9 +1794,7 @@
       data.forEach((value,i) => {
         const cell = row.insertCell();
         if (i === 1) {
-          const dot = document.createElement('i');
-          dot.style.background = m.color;
-          cell.append(dot);
+          cell.insertAdjacentHTML('beforeend', tankPortrait(m.id));
         }
         cell.append(String(value));
       });
@@ -3287,7 +3293,7 @@ ${currentCode}
   function showWelcome() {
     const roster = models.filter(m => m.enabled);
     const count = roster.filter(m => customCodeMap[m.id]).length;
-    document.getElementById('lineup').innerHTML = roster.map(m => tankSvg(m.color, 35)).join('');
+    document.getElementById('lineup').innerHTML = roster.map(m => tankPortrait(m.id)).join('');
     document.getElementById('watchInfo').textContent = count
       ? `沿用上次配置 · ${count} 辆自定义，${roster.length - count} 辆内置`
       : `${roster.length} 辆坦克使用内置策略，随时可以暂停或接管。`;
